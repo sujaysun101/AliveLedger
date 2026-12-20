@@ -1,0 +1,8 @@
+spring:
+  datasource:
+    url: ${ALIVELEDGER_TEST_DB_URL:jdbc:postgresql://localhost:5432/aliveledger_test}
+    username: ${ALIVELEDGER_DB_USERNAME:aliveledger}
+    password: ${ALIVELEDGER_DB_PASSWORD}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
