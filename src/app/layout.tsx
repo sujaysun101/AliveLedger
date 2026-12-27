@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Startup Finance Copilot",
-  description: "AI-powered runway analysis and financial forecasting for startups",
+  title: "AliveLedger",
+  description: "A clear runway and cash picture for founders, from their own numbers. Deterministic calculations, not financial advice",
 };
 
 export default function RootLayout({

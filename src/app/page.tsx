@@ -45,8 +45,9 @@ export default function Home() {
         <div className="max-w-6xl mx-auto flex items-center gap-3">
           <div className="w-8 h-8 bg-violet-600 rounded-lg flex items-center justify-center text-white text-sm font-bold">$</div>
           <div>
-            <h1 className="text-lg font-semibold">Startup Finance Copilot</h1>
-            <p className="text-xs text-slate-400">Runway, burn analysis and growth forecasting</p>
+            <h1 className="text-lg font-semibold">AliveLedger</h1>
+            <p className="text-xs text-slate-400">A clear runway and cash picture for founders, from their own numbers</p>
+            <p className="text-[11px] text-slate-500">Deterministic calculations, not financial advice</p>
           </div>
         </div>
       </header>
@@ -108,7 +109,7 @@ export default function Home() {
             </Card>
 
             <Card className="bg-slate-900 border-slate-800">
-              <CardHeader><CardTitle className="text-white">Recommendations</CardTitle></CardHeader>
+              <CardHeader><CardTitle className="text-white">Suggested Actions</CardTitle></CardHeader>
               <CardContent className="space-y-3">
                 {result.recommendations.map((rec, i) => (
                   <div key={i} className="flex items-start gap-3 p-3 bg-slate-800 rounded-lg">
