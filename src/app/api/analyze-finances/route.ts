@@ -1,56 +1,114 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { NextRequest, NextResponse } from "next/server";
-
-const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+import {
+  buildDeterministicAnalysis,
+  validateSnapshotInputs,
+  type AnalysisResult,
+  type Recommendation,
+} from "@/lib/finance";
 
 export async function POST(req: NextRequest) {
-  const { mrr, monthlyBurn, cashOnHand, growthRate, teamSize, stage } = await req.json();
+  let body: Record<string, unknown>;
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  }
 
-  const message = await client.messages.create({
-    model: "claude-sonnet-4-6",
-    max_tokens: 3000,
-    messages: [
-      {
-        role: "user",
-        content: `You are a startup CFO. Analyze these financials and provide actionable insights.
+  const validation = validateSnapshotInputs({
+    mrr: String(body.mrr ?? ""),
+    monthlyBurn: String(body.monthlyBurn ?? ""),
+    cashOnHand: String(body.cashOnHand ?? ""),
+    growthRate: String(body.growthRate ?? ""),
+    expenseGrowth: body.expenseGrowth !== undefined ? String(body.expenseGrowth) : "0",
+    teamSize: String(body.teamSize ?? "0"),
+    stage: String(body.stage ?? "Seed"),
+    months: body.months !== undefined ? String(body.months) : "18",
+  });
 
-MRR: $${mrr}
-Monthly Burn: $${monthlyBurn}
-Cash on Hand: $${cashOnHand}
-MoM Growth Rate: ${growthRate}%
-Team Size: ${teamSize}
-Stage: ${stage}
+  if (!validation.valid) {
+    return NextResponse.json(
+      { error: "Validation failed", details: validation.errors },
+      { status: 400 }
+    );
+  }
 
-Return ONLY this JSON:
+  const thresholdRaw = Number(body.lowCashThreshold ?? 200000);
+  const threshold = Number.isFinite(thresholdRaw) && thresholdRaw >= 0 ? thresholdRaw : 200000;
+
+  // Always compute the deterministic projection first so founders can audit the math.
+  const deterministic = buildDeterministicAnalysis(validation.data, threshold);
+
+  // If no Anthropic API key is configured, return the deterministic result cleanly.
+  if (!process.env.ANTHROPIC_API_KEY) {
+    return NextResponse.json(deterministic);
+  }
+
+  try {
+    const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+    const message = await client.messages.create({
+      model: "claude-sonnet-4-6",
+      max_tokens: 1500,
+      messages: [
+        {
+          role: "user",
+          content: `You are a concise startup CFO reviewing a deterministic financial snapshot.
+
+MRR: $${validation.data.mrr}
+Monthly Burn: $${validation.data.monthlyBurn}
+Cash on Hand: $${validation.data.cashOnHand}
+MoM Growth Rate: ${validation.data.growthRate}%
+Team Size: ${validation.data.teamSize}
+Stage: ${validation.data.stage}
+Computed Runway: ${deterministic.runwayMonths} months
+Computed Net Burn: $${deterministic.netBurn}
+Computed Burn Multiple: ${deterministic.burnMultiple}x
+Default Alive: ${deterministic.defaultAlive}
+
+Return ONLY valid JSON with no markdown fences:
 {
-  "runwayMonths": 12,
-  "burnMultiple": 1.5,
-  "netBurn": 30000,
-  "defaultAlive": false,
-  "verdict": "one sentence overall assessment",
+  "verdict": "one sentence overall assessment grounded in the computed numbers",
   "recommendations": [
     { "category": "Revenue", "action": "specific action", "impact": "expected impact", "urgency": "immediate" }
-  ],
-  "forecast": [
-    { "month": 1, "label": "Jun 2025", "mrr": 50000, "burn": 80000, "cash": 470000 }
   ],
   "keyRisks": ["top 3 financial risks"]
 }
 
 category must be one of: Revenue, Costs, Fundraising, Hiring
-urgency must be one of: immediate, soon, planned
-Generate forecast for all 12 months. Calculate: cash = previous_cash - (burn - mrr) each month. mrr grows at ${growthRate}% per month. burn stays flat.
-netBurn = monthlyBurn - mrr`,
-      },
-    ],
-  });
+urgency must be one of: immediate, soon, planned`,
+        },
+      ],
+    });
 
-  const content = message.content[0];
-  if (content.type !== "text") return NextResponse.json({ error: "Unexpected response" }, { status: 500 });
+    const content = message.content[0];
+    if (content.type !== "text") {
+      return NextResponse.json(deterministic);
+    }
 
-  try {
-    return NextResponse.json(JSON.parse(content.text));
+    const cleaned = content.text.replace(/^```json\s*/i, "").replace(/\s*```$/, "").trim();
+    const parsed = JSON.parse(cleaned) as {
+      verdict?: string;
+      recommendations?: Recommendation[];
+      keyRisks?: string[];
+    };
+
+    const merged: AnalysisResult = {
+      ...deterministic,
+      verdict: parsed.verdict || deterministic.verdict,
+      recommendations:
+        Array.isArray(parsed.recommendations) && parsed.recommendations.length > 0
+          ? parsed.recommendations
+          : deterministic.recommendations,
+      keyRisks:
+        Array.isArray(parsed.keyRisks) && parsed.keyRisks.length > 0
+          ? parsed.keyRisks
+          : deterministic.keyRisks,
+      source: "ai",
+    };
+
+    return NextResponse.json(merged);
   } catch {
-    return NextResponse.json({ error: "Failed to parse" }, { status: 500 });
+    // Gracefully fall back to deterministic engine if upstream AI call fails.
+    return NextResponse.json(deterministic);
   }
 }
