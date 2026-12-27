@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 interface ForecastMonth { month: number; label: string; mrr: number; burn: number; cash: number; }
 interface Recommendation { category: string; action: string; impact: string; urgency: string; }
 interface Analysis {
-  runwayMonths: number; burnMultiple: number; netBurn: number; defaultAlive: boolean; verdict: string;
+  runwayMonths: number | null; burnMultiple: number | null; netBurn: number; defaultAlive: boolean; verdict: string;
   recommendations: Recommendation[]; forecast: ForecastMonth[]; keyRisks: string[];
 }
 
@@ -19,12 +19,15 @@ const catColor: Record<string, string> = { Revenue: "bg-green-100 text-green-700
 function fmt(n: number) { return n >= 1000000 ? `$${(n/1000000).toFixed(1)}M` : n >= 1000 ? `$${(n/1000).toFixed(0)}K` : `$${n}`; }
 
 export default function Home() {
-  const [form, setForm] = useState({ mrr: "50000", monthlyBurn: "80000", cashOnHand: "500000", growthRate: "8", teamSize: "10", stage: "Seed" });
+  const [form, setForm] = useState({ mrr: "50000", monthlyBurn: "80000", cashOnHand: "500000", growthRate: "8", additionalSpend: "0" });
   const [result, setResult] = useState<Analysis | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  function set(field: string, value: string) { setForm(f => ({ ...f, [field]: value })); }
+  function set(field: string, value: string) {
+    setResult(null);
+    setForm(f => ({ ...f, [field]: value }));
+  }
 
   async function analyze() {
     setLoading(true); setError(""); setResult(null);
@@ -37,7 +40,8 @@ export default function Home() {
     finally { setLoading(false); }
   }
 
-  const runwayColor = !result ? "" : result.runwayMonths >= 18 ? "text-green-400" : result.runwayMonths >= 12 ? "text-yellow-400" : "text-red-400";
+  const runway = result?.runwayMonths ?? Infinity;
+  const runwayColor = runway >= 18 ? "text-green-400" : runway >= 12 ? "text-yellow-400" : "text-red-400";
 
   return (
     <div className="min-h-screen bg-slate-950 text-white">
@@ -62,15 +66,16 @@ export default function Home() {
             <div className="grid grid-cols-3 gap-4">
               {[
                 { key: "mrr", label: "Monthly Revenue (MRR)", placeholder: "50000" },
-                { key: "monthlyBurn", label: "Monthly Burn", placeholder: "80000" },
+                { key: "monthlyBurn", label: "Gross monthly expenses ($)", placeholder: "80000" },
                 { key: "cashOnHand", label: "Cash on Hand", placeholder: "500000" },
                 { key: "growthRate", label: "MoM Growth Rate (%)", placeholder: "8" },
-                { key: "teamSize", label: "Team Size", placeholder: "10" },
-                { key: "stage", label: "Stage", placeholder: "Seed" },
+                { key: "additionalSpend", label: "Proposed hire or added monthly spend ($)", placeholder: "0" },
               ].map(({ key, label, placeholder }) => (
                 <div key={key} className="space-y-1">
-                  <Label className="text-slate-300">{label}</Label>
+                  <Label htmlFor={key} className="text-slate-300">{label}</Label>
                   <Input
+                    id={key}
+                    disabled={loading}
                     placeholder={placeholder}
                     value={form[key as keyof typeof form]}
                     onChange={e => set(key, e.target.value)}
@@ -90,10 +95,10 @@ export default function Home() {
           <div className="space-y-4">
             <div className="grid grid-cols-4 gap-4">
               {[
-                { label: "Runway", value: `${result.runwayMonths}mo`, color: runwayColor },
+                { label: "Flat runway", value: result.runwayMonths === null ? "No burn" : runway.toFixed(1) + "mo", color: runwayColor },
                 { label: "Net Burn", value: fmt(result.netBurn), color: "text-orange-400" },
-                { label: "Burn Multiple", value: result.burnMultiple.toFixed(1) + "x", color: result.burnMultiple <= 1.5 ? "text-green-400" : result.burnMultiple <= 2.5 ? "text-yellow-400" : "text-red-400" },
-                { label: "Default Alive", value: result.defaultAlive ? "Yes" : "No", color: result.defaultAlive ? "text-green-400" : "text-red-400" },
+                { label: "Projected burn multiple", value: result.burnMultiple === null ? "N/A" : result.burnMultiple.toFixed(1) + "x", color: "text-white" },
+                { label: "Funded to break-even in 12 mo", value: result.defaultAlive ? "Yes" : "No", color: result.defaultAlive ? "text-green-400" : "text-red-400" },
               ].map((m, i) => (
                 <Card key={i} className="bg-slate-900 border-slate-800 text-center py-4">
                   <div className={`text-3xl font-bold ${m.color}`}>{m.value}</div>

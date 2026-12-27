@@ -1,56 +1,50 @@
-import Anthropic from "@anthropic-ai/sdk";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
-const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-
-export async function POST(req: NextRequest) {
-  const { mrr, monthlyBurn, cashOnHand, growthRate, teamSize, stage } = await req.json();
-
-  const message = await client.messages.create({
-    model: "claude-sonnet-4-6",
-    max_tokens: 3000,
-    messages: [
-      {
-        role: "user",
-        content: `You are a startup CFO. Analyze these financials and provide actionable insights.
-
-MRR: $${mrr}
-Monthly Burn: $${monthlyBurn}
-Cash on Hand: $${cashOnHand}
-MoM Growth Rate: ${growthRate}%
-Team Size: ${teamSize}
-Stage: ${stage}
-
-Return ONLY this JSON:
-{
-  "runwayMonths": 12,
-  "burnMultiple": 1.5,
-  "netBurn": 30000,
-  "defaultAlive": false,
-  "verdict": "one sentence overall assessment",
-  "recommendations": [
-    { "category": "Revenue", "action": "specific action", "impact": "expected impact", "urgency": "immediate" }
-  ],
-  "forecast": [
-    { "month": 1, "label": "Jun 2025", "mrr": 50000, "burn": 80000, "cash": 470000 }
-  ],
-  "keyRisks": ["top 3 financial risks"]
+function numeric(value: unknown) {
+  if (typeof value === "number") return value;
+  if (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value.trim())) return Number(value);
+  return NaN;
 }
 
-category must be one of: Revenue, Costs, Fundraising, Hiring
-urgency must be one of: immediate, soon, planned
-Generate forecast for all 12 months. Calculate: cash = previous_cash - (burn - mrr) each month. mrr grows at ${growthRate}% per month. burn stays flat.
-netBurn = monthlyBurn - mrr`,
-      },
-    ],
-  });
-
-  const content = message.content[0];
-  if (content.type !== "text") return NextResponse.json({ error: "Unexpected response" }, { status: 500 });
-
-  try {
-    return NextResponse.json(JSON.parse(content.text));
-  } catch {
-    return NextResponse.json({ error: "Failed to parse" }, { status: 500 });
+export async function POST(req: Request) {
+  const input = await req.json().catch(() => null);
+  const mrr = numeric(input?.mrr);
+  const burn = numeric(input?.monthlyBurn);
+  const opening = numeric(input?.cashOnHand);
+  const growth = numeric(input?.growthRate);
+  const hire = numeric(input?.additionalSpend ?? 0);
+  if (![mrr, burn, opening, hire].every(n => n >= 0 && n <= 1e12) ||
+      !(growth >= -100 && growth <= 100)) {
+    return NextResponse.json({ error: "Enter nonnegative dollar amounts up to 1 trillion and growth between -100% and 100%." }, { status: 400 });
   }
+
+  const spend = burn + hire;
+  const netBurn = spend - mrr;
+  const newARR = mrr * growth / 100 * 12;
+  const runwayMonths = netBurn > 0 ? opening / netBurn : null;
+  let cash = opening;
+  let revenue = mrr;
+  const forecast = Array.from({ length: 12 }, (_, index) => {
+    cash = Math.round((cash + revenue - spend) * 100) / 100;
+    const row = { month: index + 1, label: "Month " + (index + 1), mrr: revenue, burn: spend, cash };
+    revenue = Math.round(revenue * (1 + growth / 100) * 100) / 100;
+    return row;
+  });
+  const shortfall = forecast.find(row => row.cash < 0);
+  const reserve = Math.max(0, ...forecast.map(row => -row.cash));
+  const recommendations = [{
+    category: "Costs",
+    action: "Compare this plan with zero added spend.",
+    impact: "Added annual cost $" + (hire * 12).toLocaleString("en-US", { maximumFractionDigits: 2 }),
+    urgency: shortfall ? "immediate" : "planned",
+  }];
+  return NextResponse.json({
+    runwayMonths, netBurn, burnMultiple: newARR > 0 && netBurn > 0 ? netBurn / newARR : null,
+    defaultAlive: !shortfall && forecast[11].mrr >= spend,
+    verdict: shortfall ? "First projected cash shortfall in month " + shortfall.month +
+      ". Cover at least $" + Math.ceil(reserve).toLocaleString("en-US") + " over the year." :
+      "Cash covers the next 12 months at the assumed growth rate.",
+    forecast, recommendations,
+    keyRisks: ["Assumes all revenue is collected monthly, expenses stay flat and growth starts in month two."],
+  });
 }
