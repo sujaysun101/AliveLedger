@@ -13,8 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "AliveLedger",
-  description: "A clear runway and cash picture for founders, from their own numbers. Deterministic calculations, not financial advice",
+  title: "AliveLedger — Founder-grade runway & cash snapshots",
+  description:
+    "Founder-grade runway and cash snapshots without the $1,000/mo FP&A bill. Validated inputs, low-cash warnings, and assumption-traced scenarios. Deterministic calculations, not financial advice.",
 };
 
 export default function RootLayout({
@@ -25,10 +26,11 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} dark h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col bg-slate-950 text-slate-100 font-sans">
+        {children}
+      </body>
     </html>
   );
 }
-
