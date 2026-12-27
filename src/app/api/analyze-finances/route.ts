@@ -1,50 +1,119 @@
-import { NextResponse } from "next/server";
+import Anthropic from "@anthropic-ai/sdk";
+import { NextRequest, NextResponse } from "next/server";
+import {
+  buildDeterministicAnalysis,
+  validateSnapshotInputs,
+  type AnalysisResult,
+  type Recommendation,
+} from "@/lib/finance";
 
-function numeric(value: unknown) {
-  if (typeof value === "number") return value;
-  if (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value.trim())) return Number(value);
-  return NaN;
-}
-
-export async function POST(req: Request) {
-  const input = await req.json().catch(() => null);
-  const mrr = numeric(input?.mrr);
-  const burn = numeric(input?.monthlyBurn);
-  const opening = numeric(input?.cashOnHand);
-  const growth = numeric(input?.growthRate);
-  const hire = numeric(input?.additionalSpend ?? 0);
-  if (![mrr, burn, opening, hire].every(n => n >= 0 && n <= 1e12) ||
-      !(growth >= -100 && growth <= 100)) {
-    return NextResponse.json({ error: "Enter nonnegative dollar amounts up to 1 trillion and growth between -100% and 100%." }, { status: 400 });
+export async function POST(req: NextRequest) {
+  let body: Record<string, unknown>;
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
   }
 
-  const spend = burn + hire;
-  const netBurn = spend - mrr;
-  const newARR = mrr * growth / 100 * 12;
-  const runwayMonths = netBurn > 0 ? opening / netBurn : null;
-  let cash = opening;
-  let revenue = mrr;
-  const forecast = Array.from({ length: 12 }, (_, index) => {
-    cash = Math.round((cash + revenue - spend) * 100) / 100;
-    const row = { month: index + 1, label: "Month " + (index + 1), mrr: revenue, burn: spend, cash };
-    revenue = Math.round(revenue * (1 + growth / 100) * 100) / 100;
-    return row;
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.values(body).some(value => typeof value !== "number" && typeof value !== "string")) {
+    return NextResponse.json({ error: "Expected numeric or text fields." }, { status: 400 });
+  }
+  const validation = validateSnapshotInputs({
+    mrr: String(body.mrr ?? ""),
+    monthlyBurn: String(body.monthlyBurn ?? ""),
+    additionalSpend: String(body.additionalSpend ?? 0),
+    cashOnHand: String(body.cashOnHand ?? ""),
+    growthRate: String(body.growthRate ?? ""),
+    expenseGrowth: body.expenseGrowth !== undefined ? String(body.expenseGrowth) : "0",
+    teamSize: String(body.teamSize ?? "0"),
+    stage: String(body.stage ?? "Seed"),
+    months: body.months !== undefined ? String(body.months) : "18",
   });
-  const shortfall = forecast.find(row => row.cash < 0);
-  const reserve = Math.max(0, ...forecast.map(row => -row.cash));
-  const recommendations = [{
-    category: "Costs",
-    action: "Compare this plan with zero added spend.",
-    impact: "Added annual cost $" + (hire * 12).toLocaleString("en-US", { maximumFractionDigits: 2 }),
-    urgency: shortfall ? "immediate" : "planned",
-  }];
-  return NextResponse.json({
-    runwayMonths, netBurn, burnMultiple: newARR > 0 && netBurn > 0 ? netBurn / newARR : null,
-    defaultAlive: !shortfall && forecast[11].mrr >= spend,
-    verdict: shortfall ? "First projected cash shortfall in month " + shortfall.month +
-      ". Cover at least $" + Math.ceil(reserve).toLocaleString("en-US") + " over the year." :
-      "Cash covers the next 12 months at the assumed growth rate.",
-    forecast, recommendations,
-    keyRisks: ["Assumes all revenue is collected monthly, expenses stay flat and growth starts in month two."],
-  });
+
+  if (!validation.valid) {
+    return NextResponse.json(
+      { error: "Validation failed", details: validation.errors },
+      { status: 400 }
+    );
+  }
+
+  const thresholdRaw = Number(body.lowCashThreshold ?? 200000);
+  const threshold = Number.isFinite(thresholdRaw) && thresholdRaw >= 0 ? thresholdRaw : 200000;
+
+  // Always compute the deterministic projection first so founders can audit the math.
+  const deterministic = buildDeterministicAnalysis(validation.data, threshold);
+
+  // If no Anthropic API key is configured, return the deterministic result cleanly.
+  if (!process.env.ANTHROPIC_API_KEY) {
+    return NextResponse.json(deterministic);
+  }
+
+  try {
+    const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: 20000, maxRetries: 0 });
+    const message = await client.messages.create({
+      model: "claude-sonnet-4-6",
+      max_tokens: 1500,
+      messages: [
+        {
+          role: "user",
+          content: `You are a concise startup CFO reviewing a deterministic financial snapshot.
+
+MRR: $${validation.data.mrr}
+Monthly Expenses Including Added Spend: $${validation.data.monthlyBurn + (validation.data.additionalSpend ?? 0)}
+Cash on Hand: $${validation.data.cashOnHand}
+MoM Growth Rate: ${validation.data.growthRate}%
+Team Size: ${validation.data.teamSize}
+Stage: ${validation.data.stage}
+Computed Runway: ${deterministic.runwayMonths} months
+Computed Net Burn: $${deterministic.netBurn}
+Computed Burn Multiple: ${deterministic.burnMultiple}x
+Default Alive: ${deterministic.defaultAlive}
+
+Return ONLY valid JSON with no markdown fences:
+{
+  "verdict": "one sentence overall assessment grounded in the computed numbers",
+  "recommendations": [
+    { "category": "Revenue", "action": "specific action", "impact": "expected impact", "urgency": "immediate" }
+  ],
+  "keyRisks": ["top 3 financial risks"]
+}
+
+category must be one of: Revenue, Costs, Fundraising, Hiring
+urgency must be one of: immediate, soon, planned`,
+        },
+      ],
+    });
+
+    const content = message.content[0];
+    if (content.type !== "text") {
+      return NextResponse.json(deterministic);
+    }
+
+    const cleaned = content.text.replace(/^```json\s*/i, "").replace(/\s*```$/, "").trim();
+    const parsed = JSON.parse(cleaned) as {
+      verdict?: string;
+      recommendations?: Recommendation[];
+      keyRisks?: string[];
+    };
+
+    const merged: AnalysisResult = {
+      ...deterministic,
+      verdict: parsed.verdict || deterministic.verdict,
+      recommendations:
+        Array.isArray(parsed.recommendations) && parsed.recommendations.length > 0
+          ? parsed.recommendations
+          : deterministic.recommendations,
+      keyRisks:
+        Array.isArray(parsed.keyRisks) && parsed.keyRisks.length > 0
+          ? parsed.keyRisks
+          : deterministic.keyRisks,
+      source: "ai",
+    };
+
+    return NextResponse.json(merged);
+  } catch {
+    // Gracefully fall back to deterministic engine if upstream AI call fails.
+    return NextResponse.json(deterministic);
+  }
 }

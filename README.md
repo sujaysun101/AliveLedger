@@ -1,36 +1,69 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# AliveLedger
 
-## Getting Started
+Founder-grade runway and cash snapshots without the $1,000/mo FP&A bill: validated inputs, dynamic monthly cash curves, low-cash warnings, and assumption-traced scenarios built from your own numbers. **Deterministic calculations, not financial advice.**
 
-First, run the development server:
+- **Live URL:** https://startup-finance-copilot.vercel.app
+- **Stack:** Next.js 16 (App Router, React 19, TypeScript, Tailwind CSS v4), Node `crypto` session auth, optional Anthropic CFO commentary, Python deterministic finance tools, and Spring Boot / Kotlin ledger backend (`backend/`).
+
+## Routes & Architecture
+
+| Route | Auth | Purpose |
+| --- | --- | --- |
+| `/` | Public | Landing page addressing founder pain points, workflow, features, and honest disclaimer |
+| `/sign-in` | Public | Email/password sign-in plus one-click **Continue with Demo Account** |
+| `/sign-up` | Public | Account registration (`scryptSync` + random salt password hashing) |
+| `/app` | Protected | **Runway Dashboard** — KPI cards, low-cash warning banner, SVG monthly cash curve, validated inputs panel, forecast table |
+| `/app/scenarios` | Protected | **Scenario Lab** — create, edit, duplicate, and compare hiring/revenue/burn scenarios side-by-side with assumption provenance |
+| `/app/ledger` | Protected | **Cash Ledger** — log MRR, expenses, and one-off cash events, filter/search, delete, and export CSV |
+| `/app/settings` | Protected | **Alerts & Workspace** — low-cash alert threshold, company profile, session info, reset sample data, sign out |
+
+### API Routes
+
+- `POST /api/auth/register` — validates input, hashes password with `crypto.scryptSync`, sets HMAC-SHA256 signed `HttpOnly; SameSite=Lax` cookie
+- `POST /api/auth/login` — email/password login or `{ demo: true }` demo login
+- `POST /api/auth/logout` — clears session cookie
+- `GET /api/auth/me` — verifies signed session cookie and returns active user
+- `POST /api/analyze-finances` — validates inputs, computes deterministic runway projection first, and optionally enriches commentary via Anthropic (`claude-sonnet-4-6`) when `ANTHROPIC_API_KEY` is configured
+
+Route protection for `/app/:path*` uses Next.js 16 `src/proxy.ts` plus a defense-in-depth server check in `src/app/app/layout.tsx`.
+
+## Local Development
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Demo credentials on `/sign-in`:
+- **Email:** `founder@aliveledger.dev`
+- **Password:** `demo1234`
+- Or click **Continue with Demo Account**.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Environment Variables
 
-## Learn More
+| Variable | Required | Description |
+| --- | --- | --- |
+| `AUTH_SECRET` | Recommended in production | Secret used for HMAC-SHA256 session cookie signing (min 16 chars). Falls back to a deterministic dev key when unset for local/preview builds. |
+| `ANTHROPIC_API_KEY` | Optional | Enables AI CFO commentary in `/api/analyze-finances`. When unset (or if the upstream call fails), the endpoint cleanly returns deterministic engine output. |
 
-To learn more about Next.js, take a look at the following resources:
+## Persistence Note (Local/Demo vs. Production Backend)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+To deploy immediately on Vercel without requiring an external database:
+- **Sessions** are stateless HMAC-SHA256 signed `HttpOnly` cookies.
+- **Registered users** are stored in an in-memory map seeded with the demo account (per warm serverless instance).
+- **Workspace data** (snapshot inputs, scenarios, cash ledger, alert settings) persists in `localStorage` keyed by user ID through `src/lib/storage.ts`.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+For durable multi-device team sync, swap `src/lib/storage.ts` and the user lookup helpers in `src/lib/auth.ts` to Postgres or the Spring Boot / Kotlin API in `backend/`.
 
-## Deploy on Vercel
+## Deterministic Python Tools & Verification
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```bash
+npx tsc --noEmit
+npm run lint
+npm run build
+python -m unittest discover -s tests -v
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`src/lib/finance.ts` mirrors the deterministic runway math in `tools/runway.py` so projections remain auditable across web and CLI tooling.
