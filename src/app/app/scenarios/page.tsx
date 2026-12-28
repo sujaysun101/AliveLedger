@@ -17,6 +17,7 @@ import {
   DEFAULT_SETTINGS,
   findLowPoint,
   fmtCompact,
+  isDefaultAlive,
   validateScenarioInput,
   type HireEvent,
   type Scenario,
@@ -59,7 +60,7 @@ export default function ScenarioLabPage() {
       const low = findLowPoint(forecast);
       const warning = computeLowCashWarning(forecast, settings.lowCashThreshold);
       const m12 = forecast[Math.min(11, forecast.length - 1)]?.cash ?? s.inputs.cashOnHand;
-      const defaultAlive = forecast.every((r) => r.cash >= 0) && forecast.some((r) => r.burn <= 0);
+      const defaultAlive = isDefaultAlive(forecast);
       return {
         scenario: s,
         color: COLORS[idx % COLORS.length],

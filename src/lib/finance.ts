@@ -247,6 +247,10 @@ export function projectRunway(params: {
   return out;
 }
 
+export function isDefaultAlive(rows: ForecastMonth[]): boolean {
+  return rows.length > 0 && rows[rows.length - 1].burn <= 0 && rows.every((row) => row.cash >= 0);
+}
+
 export function computeRunwayMonths(rows: ForecastMonth[]): number {
   for (const r of rows) {
     if (r.cash < 0) return r.month - 1;
@@ -320,13 +324,12 @@ export function buildDeterministicAnalysis(
   const lowCashWarning = computeLowCashWarning(forecast, lowCashThreshold);
   const burnMultiple = computeBurnMultiple(netBurn, inputs.mrr, inputs.growthRate);
 
-  const neverBreaksZero = forecast.every((r) => r.cash >= 0);
   const reachesBreakeven = forecast.some((r) => r.burn <= 0);
-  const defaultAlive = neverBreaksZero && forecast[forecast.length - 1]?.burn <= 0;
+  const defaultAlive = isDefaultAlive(forecast);
 
   let verdict: string;
   if (netBurn <= 0 && !defaultAlive) {
-    verdict = neverBreaksZero
+    verdict = runwayMonths === forecast.length
       ? `Expenses overtake revenue within ${horizon} months. Cash covers the projection, but the business ends it burning cash.`
       : `Expenses overtake revenue and cash falls below zero in month ${forecast.length}.`;
   } else if (netBurn <= 0) {
