@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
+import { isRole, normalizeRole, type Role } from "./rbac";
 
 export const SESSION_COOKIE_NAME = "aliveledger_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
@@ -10,6 +11,7 @@ export interface SessionUser {
   name: string;
   company: string;
   stage: string;
+  role: Role;
 }
 
 interface StoredUser extends SessionUser {
@@ -21,6 +23,22 @@ interface SessionPayload extends SessionUser {
   exp: number;
 }
 
+export interface AdminConfigStatus {
+  configured: boolean;
+  emailConfigured: boolean;
+  passwordConfigured: boolean;
+  nameConfigured: boolean;
+  emailMasked: string | null;
+  adminName: string;
+  seedStatus: "seeded" | "missing_env" | "invalid_password";
+}
+
+export interface UsersAuditSummary {
+  total: number;
+  byRole: Record<Role, number>;
+  accounts: SessionUser[];
+}
+
 function getSecret(): string {
   const envSecret = process.env.AUTH_SECRET?.trim();
   if (envSecret && envSecret.length >= 16) return envSecret;
@@ -30,6 +48,11 @@ function getSecret(): string {
     .createHash("sha256")
     .update("aliveledger-dev-session-key-change-in-production")
     .digest("hex");
+}
+
+export function isAuthSecretConfigured(): boolean {
+  const envSecret = process.env.AUTH_SECRET?.trim();
+  return Boolean(envSecret && envSecret.length >= 16);
 }
 
 export function hashPassword(password: string): string {
@@ -72,6 +95,7 @@ export function createSessionToken(user: SessionUser): string {
     name: user.name,
     company: user.company,
     stage: user.stage,
+    role: normalizeRole(user.role),
     iat: now,
     exp: now + SESSION_TTL_SECONDS,
   };
@@ -104,6 +128,7 @@ export function verifySessionToken(token: string | undefined): SessionUser | nul
       name: parsed.name,
       company: parsed.company || "My Startup",
       stage: parsed.stage || "Seed",
+      role: isRole(parsed.role) ? parsed.role : "viewer",
     };
   } catch {
     return null;
@@ -133,10 +158,93 @@ export function sessionCookieOptions() {
 
 const DEMO_EMAIL = "founder@aliveledger.dev";
 const DEMO_USER_ID = "usr_demo_founder";
+const ENV_ADMIN_USER_ID = "usr_env_admin";
 
 const globalForAuth = globalThis as unknown as {
   __aliveledgerUsers?: Map<string, StoredUser>;
+  __aliveledgerAdminSeededEmail?: string | null;
 };
+
+function maskEmail(email: string): string {
+  const [local, domain] = email.split("@");
+  if (!local || !domain) return "***";
+  const prefix = local.slice(0, 1);
+  return `${prefix}***@${domain}`;
+}
+
+function readAdminEnv() {
+  const email = process.env.ADMIN_EMAIL?.trim().toLowerCase() || "";
+  const password = process.env.ADMIN_PASSWORD || "";
+  const rawName = process.env.ADMIN_NAME?.trim() || "";
+  const name = rawName || "Workspace Admin";
+  return {
+    email,
+    password,
+    name,
+    emailConfigured: email.length > 0,
+    passwordConfigured: password.length > 0,
+    nameConfigured: rawName.length > 0,
+  };
+}
+
+function ensureAdminSeeded(store: Map<string, StoredUser>): AdminConfigStatus {
+  const env = readAdminEnv();
+
+  if (!env.emailConfigured || !env.passwordConfigured) {
+    return {
+      configured: false,
+      emailConfigured: env.emailConfigured,
+      passwordConfigured: env.passwordConfigured,
+      nameConfigured: env.nameConfigured,
+      emailMasked: env.emailConfigured ? maskEmail(env.email) : null,
+      adminName: env.name,
+      seedStatus: "missing_env",
+    };
+  }
+
+  if (env.password.length < 8) {
+    return {
+      configured: false,
+      emailConfigured: true,
+      passwordConfigured: true,
+      nameConfigured: env.nameConfigured,
+      emailMasked: maskEmail(env.email),
+      adminName: env.name,
+      seedStatus: "invalid_password",
+    };
+  }
+
+  const existing = store.get(env.email);
+  if (!existing) {
+    store.set(env.email, {
+      uid: ENV_ADMIN_USER_ID,
+      email: env.email,
+      name: env.name,
+      company: "AliveLedger Admin",
+      stage: "Seed",
+      role: "admin",
+      passwordHash: hashPassword(env.password),
+    });
+    globalForAuth.__aliveledgerAdminSeededEmail = env.email;
+  } else if (existing.role !== "admin" || existing.name !== env.name) {
+    store.set(env.email, {
+      ...existing,
+      name: env.name,
+      role: "admin",
+    });
+    globalForAuth.__aliveledgerAdminSeededEmail = env.email;
+  }
+
+  return {
+    configured: true,
+    emailConfigured: true,
+    passwordConfigured: true,
+    nameConfigured: env.nameConfigured,
+    emailMasked: maskEmail(env.email),
+    adminName: env.name,
+    seedStatus: "seeded",
+  };
+}
 
 function getUserStore(): Map<string, StoredUser> {
   if (!globalForAuth.__aliveledgerUsers) {
@@ -147,11 +255,43 @@ function getUserStore(): Map<string, StoredUser> {
       name: "Alex Rivera",
       company: "Acme Labs",
       stage: "Seed",
+      role: "member",
       passwordHash: hashPassword("demo1234"),
     });
     globalForAuth.__aliveledgerUsers = map;
   }
+  ensureAdminSeeded(globalForAuth.__aliveledgerUsers);
   return globalForAuth.__aliveledgerUsers;
+}
+
+export function getAdminConfigStatus(): AdminConfigStatus {
+  const store = getUserStore();
+  return ensureAdminSeeded(store);
+}
+
+export function listUsersAuditSummary(): UsersAuditSummary {
+  const store = getUserStore();
+  const byRole: Record<Role, number> = { admin: 0, member: 0, viewer: 0 };
+  const accounts: SessionUser[] = [];
+
+  for (const stored of store.values()) {
+    const role = normalizeRole(stored.role);
+    byRole[role] += 1;
+    accounts.push({
+      uid: stored.uid,
+      email: stored.email,
+      name: stored.name,
+      company: stored.company,
+      stage: stored.stage,
+      role,
+    });
+  }
+
+  return {
+    total: accounts.length,
+    byRole,
+    accounts,
+  };
 }
 
 export function getDemoUser(): SessionUser {
@@ -161,6 +301,7 @@ export function getDemoUser(): SessionUser {
     name: "Alex Rivera",
     company: "Acme Labs",
     stage: "Seed",
+    role: "member",
   };
 }
 
@@ -181,12 +322,14 @@ export function createUser(input: {
     return { ok: false, error: "An account with this email already exists." };
   }
   const uid = `usr_${crypto.randomBytes(8).toString("hex")}`;
+  // Public registrations always receive the standard non-admin `member` role.
   const stored: StoredUser = {
     uid,
     email: normalized,
     name: input.name.trim(),
     company: input.company?.trim() || "My Startup",
     stage: input.stage?.trim() || "Seed",
+    role: "member",
     passwordHash: hashPassword(input.password),
   };
   store.set(normalized, stored);
@@ -198,6 +341,7 @@ export function createUser(input: {
       name: stored.name,
       company: stored.company,
       stage: stored.stage,
+      role: stored.role,
     },
   };
 }

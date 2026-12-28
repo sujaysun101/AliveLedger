@@ -139,7 +139,7 @@ export function validateSnapshotInputs(raw: {
 
   const parse = (v: string | number | undefined, fallback?: number): number => {
     if (v === undefined || v === "") return fallback ?? NaN;
-    if (typeof v === "string" && !/^-?\d+(\.\d+)?$/.test(v.trim())) return NaN;
+    if (typeof v === "string" && !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(v.trim())) return NaN;
     return Number(v);
   };
 
@@ -322,11 +322,15 @@ export function buildDeterministicAnalysis(
 
   const neverBreaksZero = forecast.every((r) => r.cash >= 0);
   const reachesBreakeven = forecast.some((r) => r.burn <= 0);
-  const defaultAlive = neverBreaksZero && reachesBreakeven;
+  const defaultAlive = neverBreaksZero && forecast[forecast.length - 1]?.burn <= 0;
 
   let verdict: string;
-  if (netBurn <= 0) {
-    verdict = `Cash-flow positive by ${fmtCompact(Math.abs(netBurn))}/mo. You are default alive with growing reserves.`;
+  if (netBurn <= 0 && !defaultAlive) {
+    verdict = neverBreaksZero
+      ? `Expenses overtake revenue within ${horizon} months. Cash covers the projection, but the business ends it burning cash.`
+      : `Expenses overtake revenue and cash falls below zero in month ${forecast.length}.`;
+  } else if (netBurn <= 0) {
+    verdict = `Revenue covers expenses through the ${horizon}-month projection.`;
   } else if (defaultAlive) {
     verdict = `On current ${inputs.growthRate}% MoM growth, revenue catches expenses before cash runs out — default alive over ${horizon} months.`;
   } else if (runwayMonths < 9) {
@@ -341,7 +345,7 @@ export function buildDeterministicAnalysis(
   if (runwayMonths < 12) {
     recommendations.push({
       category: "Fundraising",
-      action: "Begin investor outreach or bridge discussions now while cash exceeds 9 months.",
+      action: "Review funding options and spending before cash runs out.",
       impact: "Avoids raising from a distressed position below 6 months of runway.",
       urgency: runwayMonths < 9 ? "immediate" : "soon",
     });
@@ -392,7 +396,7 @@ export function buildDeterministicAnalysis(
   if (burnMultiple > 2.5 && netBurn > 0) {
     keyRisks.push(`Elevated burn multiple (${burnMultiple.toFixed(1)}x) signals spending ahead of validated revenue growth.`);
   }
-  if (inputs.growthRate < 5 && !defaultAlive) {
+  if (inputs.growthRate < 5 && !reachesBreakeven) {
     keyRisks.push(`Slow MoM growth (${inputs.growthRate}%) prevents reaching breakeven within the ${horizon}-month model.`);
   }
 

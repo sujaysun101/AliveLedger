@@ -199,7 +199,20 @@ export default function SettingsPage() {
           <div className="grid gap-3 sm:grid-cols-2 text-sm">
             <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
               <p className="text-[11px] text-slate-500">Signed in as</p>
-              <p className="font-medium text-white mt-0.5">{user.name}</p>
+              <div className="flex items-center gap-2 mt-0.5">
+                <p className="font-medium text-white">{user.name}</p>
+                <span
+                  className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                    user.role === "admin"
+                      ? "border-amber-500/35 bg-amber-500/12 text-amber-300"
+                      : user.role === "member"
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                      : "border-slate-600/60 bg-slate-800/80 text-slate-300"
+                  }`}
+                >
+                  {user.role}
+                </span>
+              </div>
               <p className="text-xs text-slate-400">{user.email}</p>
             </div>
             <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">

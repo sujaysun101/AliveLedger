@@ -170,9 +170,12 @@ function SignInForm() {
           </p>
         </div>
 
-        <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
-          <ShieldCheck className="h-3.5 w-3.5 text-emerald-500/80" />
-          HMAC-signed HttpOnly session · Demo credentials: founder@aliveledger.dev / demo1234
+        <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-slate-500 text-center">
+          <ShieldCheck className="h-3.5 w-3.5 text-emerald-500/80 shrink-0" />
+          <span>
+            HMAC-signed HttpOnly session · Demo Account signs in as{" "}
+            <span className="text-emerald-400 font-medium">member</span> (founder@aliveledger.dev / demo1234)
+          </span>
         </div>
       </div>
 
