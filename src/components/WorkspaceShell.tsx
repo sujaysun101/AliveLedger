@@ -12,17 +12,25 @@ import {
   Menu,
   X,
   ShieldCheck,
+  Shield,
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
 import { WorkspaceUserProvider } from "./WorkspaceContext";
 import type { SessionUser } from "@/lib/auth";
 
 const NAV_ITEMS = [
-  { href: "/app", label: "Runway Dashboard", icon: Activity },
-  { href: "/app/scenarios", label: "Scenario Lab", icon: GitCompareArrows },
-  { href: "/app/ledger", label: "Cash Ledger", icon: BookOpen },
-  { href: "/app/settings", label: "Alerts & Workspace", icon: Settings },
+  { href: "/app", label: "Runway Dashboard", icon: Activity, adminOnly: false },
+  { href: "/app/scenarios", label: "Scenario Lab", icon: GitCompareArrows, adminOnly: false },
+  { href: "/app/ledger", label: "Cash Ledger", icon: BookOpen, adminOnly: false },
+  { href: "/app/settings", label: "Alerts & Workspace", icon: Settings, adminOnly: false },
+  { href: "/app/admin", label: "Admin Console", icon: Shield, adminOnly: true },
 ];
+
+const ROLE_BADGE_STYLES: Record<string, string> = {
+  admin: "border-amber-500/35 bg-amber-500/12 text-amber-300",
+  member: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+  viewer: "border-slate-600/60 bg-slate-800/80 text-slate-300",
+};
 
 export function WorkspaceShell({
   user,
@@ -46,6 +54,8 @@ export function WorkspaceShell({
       setSigningOut(false);
     }
   }
+
+  const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || user.role === "admin");
 
   const initials = user.name
     .split(" ")
@@ -76,7 +86,7 @@ export function WorkspaceShell({
             Workspace
           </p>
           <nav className="space-y-1">
-            {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+            {visibleNavItems.map(({ href, label, icon: Icon }) => {
               const active = href === "/app" ? pathname === "/app" : pathname.startsWith(href);
               return (
                 <Link
@@ -114,7 +124,16 @@ export function WorkspaceShell({
             {initials || "AL"}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-medium text-slate-200">{user.name}</p>
+            <div className="flex items-center gap-1.5">
+              <p className="truncate text-xs font-medium text-slate-200">{user.name}</p>
+              <span
+                className={`shrink-0 rounded-full border px-1.5 py-0 text-[9px] font-semibold uppercase tracking-wide ${
+                  ROLE_BADGE_STYLES[user.role] ?? ROLE_BADGE_STYLES.viewer
+                }`}
+              >
+                {user.role}
+              </span>
+            </div>
             <p className="truncate text-[11px] text-slate-500">{user.company}</p>
           </div>
           <button

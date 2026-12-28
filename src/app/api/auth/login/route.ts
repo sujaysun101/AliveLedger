@@ -42,6 +42,7 @@ export async function POST(req: NextRequest) {
     name: stored.name,
     company: stored.company,
     stage: stored.stage,
+    role: stored.role,
   };
 
   const token = createSessionToken(user);
