@@ -1,6 +1,6 @@
-# AliveLedger
+# Canary *(formerly `AliveLedger`)*
 
-Founder-grade runway and cash snapshots without the $1,000/mo FP&A bill: validated inputs, dynamic monthly cash curves, low-cash warnings, and assumption-traced scenarios built from your own numbers. **Deterministic calculations, not financial advice.**
+Early-warning survival radar for startup cash: net burn, projected zero-cash date, `defaultAlive` status, and 3-scenario runway checks from your own numbers. **Deterministic calculations, not financial advice.**
 
 - **Live URL:** https://startup-finance-copilot.vercel.app
 - **Stack:** Next.js 16 (App Router, React 19, TypeScript, Tailwind CSS v4), Node `crypto` session auth, optional Anthropic CFO commentary, Python deterministic finance tools, and Spring Boot / Kotlin ledger backend (`backend/`).
@@ -49,7 +49,7 @@ Copy `.env.example` to `.env.local` for local development.
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `AUTH_SECRET` | Recommended in production | Secret used for HMAC-SHA256 session cookie signing (min 16 chars). Falls back to a deterministic dev key when unset for local/preview builds. |
+| `AUTH_SECRET` | **Required** | Secret used for HMAC-SHA256 session cookie signing (min 16 chars). Fails closed when unset (no fallback secret). |
 | `ADMIN_EMAIL` | Optional | Email for the idempotently seeded default `admin` account. Never hardcode credentials in source control. |
 | `ADMIN_PASSWORD` | Optional | Password for the seeded `admin` account (min 8 chars). Required alongside `ADMIN_EMAIL` to activate the admin account. |
 | `ADMIN_NAME` | Optional | Display name for the seeded `admin` account (defaults to `Workspace Admin`). |
