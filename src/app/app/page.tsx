@@ -60,6 +60,7 @@ export default function RunwayDashboardPage() {
   const [draft, setDraft] = useState({
     mrr: String(DEFAULT_SNAPSHOT.mrr),
     monthlyBurn: String(DEFAULT_SNAPSHOT.monthlyBurn),
+    additionalSpend: "0",
     cashOnHand: String(DEFAULT_SNAPSHOT.cashOnHand),
     growthRate: String(DEFAULT_SNAPSHOT.growthRate),
     expenseGrowth: String(DEFAULT_SNAPSHOT.expenseGrowth ?? 0),
@@ -69,7 +70,10 @@ export default function RunwayDashboardPage() {
   });
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [inputsOpen, setInputsOpen] = useState(false);
-  const [aiResult, setAiResult] = useState<AnalysisResult | null>(null);
+  const [aiResult, setAiResult] = useState<{
+    baseline: AnalysisResult;
+    result: AnalysisResult;
+  } | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [apiError, setApiError] = useState("");
 
@@ -78,7 +82,7 @@ export default function RunwayDashboardPage() {
     [snapshot, settings.lowCashThreshold]
   );
 
-  const activeResult = aiResult ?? deterministic;
+  const activeResult = aiResult?.baseline === deterministic ? aiResult.result : deterministic;
 
   function applyInputs(e: React.FormEvent) {
     e.preventDefault();
@@ -110,7 +114,7 @@ export default function RunwayDashboardPage() {
         setApiError(data.error || "Analysis failed.");
         return;
       }
-      setAiResult(data);
+      setAiResult({ baseline: deterministic, result: data });
     } catch {
       setApiError("Network error running analysis.");
     } finally {
@@ -150,11 +154,13 @@ export default function RunwayDashboardPage() {
           <Button
             type="button"
             variant="outline"
+            disabled={aiLoading}
             onClick={() => {
               if (!inputsOpen) {
                 setDraft({
                   mrr: String(snapshot.mrr),
                   monthlyBurn: String(snapshot.monthlyBurn),
+                  additionalSpend: String(snapshot.additionalSpend ?? 0),
                   cashOnHand: String(snapshot.cashOnHand),
                   growthRate: String(snapshot.growthRate),
                   expenseGrowth: String(snapshot.expenseGrowth ?? 0),
@@ -240,6 +246,7 @@ export default function RunwayDashboardPage() {
                   { key: "cashOnHand", label: "Cash on Hand ($)", step: "any" },
                   { key: "mrr", label: "Monthly Revenue / MRR ($)", step: "any" },
                   { key: "monthlyBurn", label: "Gross Monthly Burn ($)", step: "any" },
+                  { key: "additionalSpend", label: "Hire or added monthly spend ($)", step: "any" },
                   { key: "growthRate", label: "MRR Growth (% MoM)", step: "any" },
                   { key: "expenseGrowth", label: "Expense Growth (% MoM)", step: "any" },
                   { key: "teamSize", label: "Team Size", step: "1" },
@@ -328,7 +335,7 @@ export default function RunwayDashboardPage() {
               {activeResult.netBurn <= 0 ? `+${fmtCompact(Math.abs(activeResult.netBurn))}` : fmtCompact(activeResult.netBurn)}
             </p>
             <p className="text-[11px] text-slate-500">
-              {fmtCompact(snapshot.monthlyBurn)} exp − {fmtCompact(snapshot.mrr)} MRR
+              {fmtCompact(snapshot.monthlyBurn + (snapshot.additionalSpend ?? 0))} exp − {fmtCompact(snapshot.mrr)} MRR
             </p>
           </CardContent>
         </Card>

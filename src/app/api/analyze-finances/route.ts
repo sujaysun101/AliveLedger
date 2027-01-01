@@ -15,9 +15,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
   }
 
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.values(body).some(value => typeof value !== "number" && typeof value !== "string")) {
+    return NextResponse.json({ error: "Expected numeric or text fields." }, { status: 400 });
+  }
   const validation = validateSnapshotInputs({
     mrr: String(body.mrr ?? ""),
     monthlyBurn: String(body.monthlyBurn ?? ""),
+    additionalSpend: String(body.additionalSpend ?? 0),
     cashOnHand: String(body.cashOnHand ?? ""),
     growthRate: String(body.growthRate ?? ""),
     expenseGrowth: body.expenseGrowth !== undefined ? String(body.expenseGrowth) : "0",
@@ -45,7 +50,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+    const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: 20000, maxRetries: 0 });
     const message = await client.messages.create({
       model: "claude-sonnet-4-6",
       max_tokens: 1500,
@@ -55,7 +60,7 @@ export async function POST(req: NextRequest) {
           content: `You are a concise startup CFO reviewing a deterministic financial snapshot.
 
 MRR: $${validation.data.mrr}
-Monthly Burn: $${validation.data.monthlyBurn}
+Monthly Expenses Including Added Spend: $${validation.data.monthlyBurn + (validation.data.additionalSpend ?? 0)}
 Cash on Hand: $${validation.data.cashOnHand}
 MoM Growth Rate: ${validation.data.growthRate}%
 Team Size: ${validation.data.teamSize}

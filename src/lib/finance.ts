@@ -12,6 +12,7 @@ export interface HireEvent {
 export interface SnapshotInputs {
   mrr: number;
   monthlyBurn: number;
+  additionalSpend?: number;
   cashOnHand: number;
   growthRate: number; // percent, e.g. 8 means 8% MoM
   expenseGrowth?: number; // percent, e.g. 0 means 0% MoM
@@ -126,6 +127,7 @@ function isFiniteNum(v: unknown): v is number {
 export function validateSnapshotInputs(raw: {
   mrr: string | number;
   monthlyBurn: string | number;
+  additionalSpend?: string | number;
   cashOnHand: string | number;
   growthRate: string | number;
   expenseGrowth?: string | number;
@@ -137,11 +139,13 @@ export function validateSnapshotInputs(raw: {
 
   const parse = (v: string | number | undefined, fallback?: number): number => {
     if (v === undefined || v === "") return fallback ?? NaN;
+    if (typeof v === "string" && !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(v.trim())) return NaN;
     return Number(v);
   };
 
   const mrr = parse(raw.mrr);
   const monthlyBurn = parse(raw.monthlyBurn);
+  const additionalSpend = parse(raw.additionalSpend, 0);
   const cashOnHand = parse(raw.cashOnHand);
   const growthRate = parse(raw.growthRate);
   const expenseGrowth = parse(raw.expenseGrowth, 0);
@@ -151,6 +155,10 @@ export function validateSnapshotInputs(raw: {
   if (!isFiniteNum(mrr) || mrr < 0) errors.mrr = "MRR must be a non-negative finite number.";
   if (!isFiniteNum(monthlyBurn) || monthlyBurn < 0) errors.monthlyBurn = "Monthly burn must be a non-negative finite number.";
   if (!isFiniteNum(cashOnHand) || cashOnHand < 0) errors.cashOnHand = "Cash on hand must be a non-negative finite number.";
+  if (!isFiniteNum(additionalSpend) || additionalSpend < 0) errors.additionalSpend = "Added spend must be non-negative.";
+  for (const [field, amount] of Object.entries({ mrr, cashOnHand, monthlyBurn, additionalSpend })) {
+    if (amount > 1e12) errors[field] = "Enter an amount up to $1 trillion.";
+  }
   if (!isFiniteNum(growthRate) || growthRate < -100 || growthRate > 500) errors.growthRate = "MoM growth must be between -100% and 500%.";
   if (!isFiniteNum(expenseGrowth) || expenseGrowth < -100 || expenseGrowth > 500) errors.expenseGrowth = "Expense growth must be between -100% and 500%.";
   if (!isFiniteNum(teamSize) || !Number.isInteger(teamSize) || teamSize < 0) errors.teamSize = "Team size must be a whole number >= 0.";
@@ -166,6 +174,7 @@ export function validateSnapshotInputs(raw: {
     data: {
       mrr,
       monthlyBurn,
+      additionalSpend,
       cashOnHand,
       growthRate,
       expenseGrowth,
@@ -238,6 +247,10 @@ export function projectRunway(params: {
   return out;
 }
 
+export function isDefaultAlive(rows: ForecastMonth[]): boolean {
+  return rows.length > 0 && rows[rows.length - 1].burn <= 0 && rows.every((row) => row.cash >= 0);
+}
+
 export function computeRunwayMonths(rows: ForecastMonth[]): number {
   for (const r of rows) {
     if (r.cash < 0) return r.month - 1;
@@ -295,28 +308,32 @@ export function buildDeterministicAnalysis(
   lowCashThreshold = 150000
 ): AnalysisResult {
   const horizon = inputs.months ?? 18;
+  const expenses = inputs.monthlyBurn + (inputs.additionalSpend ?? 0);
   const forecast = projectRunway({
     cash: inputs.cashOnHand,
     revenue: inputs.mrr,
-    expenses: inputs.monthlyBurn,
+    expenses,
     months: horizon,
     revenueGrowth: inputs.growthRate / 100,
     expenseGrowth: (inputs.expenseGrowth ?? 0) / 100,
   });
 
-  const netBurn = Math.round(inputs.monthlyBurn - inputs.mrr);
+  const netBurn = Math.round(expenses - inputs.mrr);
   const runwayMonths = computeRunwayMonths(forecast);
   const lowPoint = findLowPoint(forecast);
   const lowCashWarning = computeLowCashWarning(forecast, lowCashThreshold);
   const burnMultiple = computeBurnMultiple(netBurn, inputs.mrr, inputs.growthRate);
 
-  const neverBreaksZero = forecast.every((r) => r.cash >= 0);
   const reachesBreakeven = forecast.some((r) => r.burn <= 0);
-  const defaultAlive = netBurn <= 0 || (neverBreaksZero && reachesBreakeven);
+  const defaultAlive = isDefaultAlive(forecast);
 
   let verdict: string;
-  if (netBurn <= 0) {
-    verdict = `Cash-flow positive by ${fmtCompact(Math.abs(netBurn))}/mo. You are default alive with growing reserves.`;
+  if (netBurn <= 0 && !defaultAlive) {
+    verdict = runwayMonths === forecast.length
+      ? `Expenses overtake revenue within ${horizon} months. Cash covers the projection, but the business ends it burning cash.`
+      : `Expenses overtake revenue and cash falls below zero in month ${forecast.length}.`;
+  } else if (netBurn <= 0) {
+    verdict = `Revenue covers expenses through the ${horizon}-month projection.`;
   } else if (defaultAlive) {
     verdict = `On current ${inputs.growthRate}% MoM growth, revenue catches expenses before cash runs out — default alive over ${horizon} months.`;
   } else if (runwayMonths < 9) {
@@ -331,7 +348,7 @@ export function buildDeterministicAnalysis(
   if (runwayMonths < 12) {
     recommendations.push({
       category: "Fundraising",
-      action: "Begin investor outreach or bridge discussions now while cash exceeds 9 months.",
+      action: "Review funding options and spending before cash runs out.",
       impact: "Avoids raising from a distressed position below 6 months of runway.",
       urgency: runwayMonths < 9 ? "immediate" : "soon",
     });
@@ -353,7 +370,7 @@ export function buildDeterministicAnalysis(
     });
   }
   if (inputs.teamSize > 0 && netBurn > 0) {
-    const burnPerHead = Math.round(inputs.monthlyBurn / inputs.teamSize);
+    const burnPerHead = Math.round(expenses / inputs.teamSize);
     recommendations.push({
       category: "Hiring",
       action: `Gate new hires against revenue milestones (current gross burn is ${fmtCompact(burnPerHead)}/head/mo).`,
@@ -382,7 +399,7 @@ export function buildDeterministicAnalysis(
   if (burnMultiple > 2.5 && netBurn > 0) {
     keyRisks.push(`Elevated burn multiple (${burnMultiple.toFixed(1)}x) signals spending ahead of validated revenue growth.`);
   }
-  if (inputs.growthRate < 5 && !defaultAlive) {
+  if (inputs.growthRate < 5 && !reachesBreakeven) {
     keyRisks.push(`Slow MoM growth (${inputs.growthRate}%) prevents reaching breakeven within the ${horizon}-month model.`);
   }
 
