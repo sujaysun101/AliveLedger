@@ -41,13 +41,12 @@ export interface UsersAuditSummary {
 
 function getSecret(): string {
   const envSecret = process.env.AUTH_SECRET?.trim();
-  if (envSecret && envSecret.length >= 16) return envSecret;
-  // Deterministic fallback for local development and preview builds where AUTH_SECRET
-  // is not configured. Never expose this value to the client.
-  return crypto
-    .createHash("sha256")
-    .update("aliveledger-dev-session-key-change-in-production")
-    .digest("hex");
+  if (!envSecret || envSecret.length < 16) {
+    throw new Error(
+      "AUTH_SECRET environment variable must be set (minimum 16 characters)."
+    );
+  }
+  return envSecret;
 }
 
 export function isAuthSecretConfigured(): boolean {
@@ -105,7 +104,7 @@ export function createSessionToken(user: SessionUser): string {
 }
 
 export function verifySessionToken(token: string | undefined): SessionUser | null {
-  if (!token) return null;
+  if (!token || !isAuthSecretConfigured()) return null;
   const dot = token.indexOf(".");
   if (dot <= 0) return null;
   const encoded = token.slice(0, dot);
